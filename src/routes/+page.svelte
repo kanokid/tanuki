@@ -310,7 +310,7 @@
   let isRainPlaying = $derived(true);
   let currentKKSong = $state(0);
   let mediaTitle = $derived(
-    selectedGame === 1 ? kkSongs[currentKKSong] : humanGames[activeGame],
+    selectedGame === 1 ? kkSongs[currentKKSong] : humanHours[currentHour],
   );
   let mediaArtist = $derived(selectedGame === 1 ? "K.K. Slider" : "tanuki");
 
