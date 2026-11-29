@@ -1,5 +1,7 @@
 <script lang="ts">
   import { load, Store } from "@tauri-apps/plugin-store";
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   let hourlyAudio: HTMLAudioElement = $state();
   let rainAudio: HTMLAudioElement = $state();
 
@@ -237,24 +239,19 @@
 
   import { onMount } from "svelte";
 
+  let store: Store;
+  let selectedGame = $state(8); // New Leaf
+  let currentHour = $state(20); // 8 PM
+  let randomGame = $state(1);
+  let activeGame = $derived(selectedGame === 0 ? randomGame : selectedGame);
   let musicURL = $derived.by(() => {
     if (selectedGame === 1) {
       // K.K Slider
       return `https://tanuki-cdn.hex4.xyz/kk-slider-desktop/${kkSongs[currentKKSong]}.ogg`;
-    } else if (selectedGame === 0) {
-      // Random
-      const randomGameIndex =
-        Math.floor(Math.random() * (games.length - 1)) + 1;
-      return `https://tanuki-cdn.hex4.xyz/${games[randomGameIndex]}/${hours[currentHour]}.ogg`;
     } else {
-      return `https://tanuki-cdn.hex4.xyz/${games[selectedGame]}/${hours[currentHour]}.ogg`;
+      return `https://tanuki-cdn.hex4.xyz/${games[activeGame]}/${hours[currentHour]}.ogg`;
     }
   });
-
-  let store: Store;
-
-  let selectedGame = $state(8); // New Leaf
-  let currentHour = $state(20); // 8 PM
 
   const hours = [
     "12am",
@@ -309,14 +306,131 @@
     "11 PM",
   ];
 
-  let isHourlyPlaying = $derived(true);
+  let isHourlyPlaying = $state(true);
   let isRainPlaying = $derived(true);
   let currentKKSong = $state(0);
+  let mediaTitle = $derived(
+    selectedGame === 1 ? kkSongs[currentKKSong] : humanGames[activeGame],
+  );
+  let mediaArtist = $derived(selectedGame === 1 ? "K.K. Slider" : "tanuki");
+
+  type MediaControlEvent =
+    | {
+        command: "play" | "pause" | "toggle" | "stop" | "next" | "previous";
+      }
+    | { command: "volume"; volume: number };
 
   function updateHour() {
     const date = new Date();
     currentHour = date.getHours();
   }
+
+  function chooseRandomGame() {
+    randomGame = Math.floor(Math.random() * (games.length - 1)) + 1;
+  }
+
+  function changeKKSong(direction: number) {
+    currentKKSong =
+      (currentKKSong + direction + kkSongs.length) % kkSongs.length;
+  }
+
+  function changeHour(direction: number) {
+    currentHour = (currentHour + direction + hours.length) % hours.length;
+  }
+
+  function syncMediaMetadata() {
+    if (!hourlyAudio) return;
+    void invoke("update_media_metadata", {
+      metadata: { title: mediaTitle, artist: mediaArtist },
+    }).catch((error) => console.warn("Could not update MPRIS metadata", error));
+  }
+
+  function syncMediaPlayback() {
+    if (!hourlyAudio) return;
+    void invoke("update_media_playback", {
+      playback: { playing: !hourlyAudio.paused },
+    }).catch((error) => console.warn("Could not update MPRIS playback", error));
+  }
+
+  function syncMediaVolume() {
+    if (!hourlyAudio) return;
+    void invoke("update_media_volume", {
+      input: { volume: hourlyAudio.volume },
+    }).catch((error) => console.warn("Could not update MPRIS volume", error));
+  }
+
+  function hourlyPlayed() {
+    isHourlyPlaying = true;
+    syncMediaPlayback();
+  }
+
+  function hourlyPaused() {
+    isHourlyPlaying = false;
+    syncMediaPlayback();
+  }
+
+  async function handleMediaControl(event: MediaControlEvent) {
+    if (!hourlyAudio) return;
+    switch (event.command) {
+      case "play":
+        updateHour();
+        await hourlyAudio.play();
+        break;
+      case "pause":
+        hourlyAudio.pause();
+        break;
+      case "toggle":
+        if (hourlyAudio.paused) {
+          updateHour();
+          await hourlyAudio.play();
+        } else {
+          hourlyAudio.pause();
+        }
+        break;
+      case "stop":
+        hourlyAudio.pause();
+        hourlyAudio.currentTime = 0;
+        break;
+      case "next":
+        if (selectedGame === 1) changeKKSong(1);
+        else changeHour(1);
+        break;
+      case "previous":
+        if (selectedGame === 1) changeKKSong(-1);
+        else changeHour(-1);
+        break;
+      case "volume":
+        if (Number.isFinite(event.volume)) {
+          hourlyAudio.volume = Math.min(1, Math.max(0, event.volume));
+        }
+        break;
+    }
+  }
+
+  $effect(() => {
+    if (selectedGame === 0) chooseRandomGame();
+  });
+
+  $effect(() => {
+    musicURL;
+    mediaTitle;
+    mediaArtist;
+    if (hourlyAudio) syncMediaMetadata();
+  });
+
+  onMount(() => {
+    const unlisten = listen<MediaControlEvent>(
+      "media-control",
+      ({ payload }) => {
+        void handleMediaControl(payload).catch((error) =>
+          console.warn("Could not handle an MPRIS control", error),
+        );
+      },
+    );
+    return () => {
+      void unlisten.then((cleanup) => cleanup());
+    };
+  });
 
   onMount(async () => {
     store = await load("tanuki-hex4-store.json", { autoSave: 100 });
@@ -360,15 +474,14 @@
   }, 30000);
 
   function hourlyEnded() {
-    hourlyAudio.currentTime = 0;
-    hourlyAudio.play();
     if (selectedGame === 1) {
-      currentKKSong++;
-      if (currentKKSong >= kkSongs.length) {
-        currentKKSong = 0;
-      }
+      changeKKSong(1);
+    } else {
+      updateHour();
+      if (selectedGame === 0) chooseRandomGame();
     }
-    updateHour();
+    hourlyAudio.currentTime = 0;
+    void hourlyAudio.play();
   }
 
   function rainEnded() {
@@ -392,7 +505,10 @@
     src={musicURL}
     autoplay
     onended={hourlyEnded}
-  />
+    onplay={hourlyPlayed}
+    onpause={hourlyPaused}
+    onvolumechange={syncMediaVolume}
+  ></audio>
   <audio
     bind:this={rainAudio}
     src="https://d17orwheorv96d.cloudfront.net/rain/game-rain.ogg"
@@ -503,12 +619,7 @@
   {#if selectedGame == 1}
     <button
       class="mt-4 p-2 px-3 bg-orange-200 rounded-lg transition hover:bg-orange-300"
-      onclick={() => {
-        currentKKSong++;
-        if (currentKKSong >= kkSongs.length) {
-          currentKKSong = 0;
-        }
-      }}>skip this k.k. song</button
+      onclick={() => changeKKSong(1)}>skip this k.k. song</button
     >
   {/if}
 </div>
