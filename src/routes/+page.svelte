@@ -310,7 +310,9 @@
   let isRainPlaying = $derived(true);
   let currentKKSong = $state(0);
   let mediaTitle = $derived(
-    selectedGame === 1 ? kkSongs[currentKKSong] : humanHours[currentHour],
+    selectedGame === 1
+      ? kkSongs[currentKKSong]
+      : `${humanHours[currentHour]} - ${humanGames[activeGame]}`,
   );
   let mediaArtist = $derived(selectedGame === 1 ? "K.K. Slider" : "tanuki");
 
@@ -375,9 +377,11 @@
       case "play":
         updateHour();
         await hourlyAudio.play();
+        syncMediaPlayback();
         break;
       case "pause":
         hourlyAudio.pause();
+        syncMediaPlayback();
         break;
       case "toggle":
         if (hourlyAudio.paused) {
@@ -386,10 +390,12 @@
         } else {
           hourlyAudio.pause();
         }
+        syncMediaPlayback();
         break;
       case "stop":
         hourlyAudio.pause();
         hourlyAudio.currentTime = 0;
+        syncMediaPlayback();
         break;
       case "next":
         if (selectedGame === 1) changeKKSong(1);
