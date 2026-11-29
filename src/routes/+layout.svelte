@@ -16,7 +16,7 @@
       items: [
         {
           id: "title",
-          text: "tanuki v0.1.5",
+          text: "tanuki v0.1.6",
         },
         {
           id: "show",

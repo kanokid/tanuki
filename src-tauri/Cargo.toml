@@ -1,6 +1,6 @@
 [package]
 name = "tanuki"
-version = "0.1.5"
+version = "0.1.6"
 description = "hourly animal crossing vibes, now on your desktop"
 authors = ["hex4"]
 edition = "2021"
